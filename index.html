@@ -1245,6 +1245,9 @@
         if (a.side === 'white') whiteTotal += getAssignmentScore(a, state);
         else if (a.side === 'black') blackTotal += getAssignmentScore(a, state);
       });
+      // Wie im Spiel: negative Punktestände zählen als Pluspunkte für den Gegner
+      if (whiteTotal < 0) { blackTotal -= whiteTotal; whiteTotal = 0; }
+      if (blackTotal < 0) { whiteTotal -= blackTotal; blackTotal = 0; }
       return { white: whiteTotal, black: blackTotal };
     }
 
