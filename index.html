@@ -1763,11 +1763,23 @@
     // ============================
     //  LADE ALLE DATEN
     // ============================
+    // Lädt in Blöcken von 3 Spieltagen und hört auf, sobald ein ganzer Block leer ist.
+    const LOAD_BLOCK = 3;
+
     async function loadAllGameData() {
       const gameData = {};
-      const totalSpieltage = spielplan.spieltage.length;
+      const total = spielplan.spieltage.length;
+      for (let start = 0; start < total; start += LOAD_BLOCK) {
+        const before = Object.keys(gameData).length;
+        await loadSpieltage(gameData, start, Math.min(start + LOAD_BLOCK, total));
+        if (Object.keys(gameData).length === before) break;
+      }
+      return gameData;
+    }
+
+    async function loadSpieltage(gameData, from, to) {
       const stPromises = [];
-      for (let stIdx = 0; stIdx < totalSpieltage; stIdx++) {
+      for (let stIdx = from; stIdx < to; stIdx++) {
         const spiele = spielplan.spieltage[stIdx];
         const spieleCount = spiele.length;
         const spielPromises = [];
@@ -1808,21 +1820,27 @@
         );
       }
       await Promise.all(stPromises);
-      return gameData;
     }
 
     // ============================
     //  INIT
     // ============================
     async function init() {
-      initBackground();
-
       try {
         const res = await fetch(SPIELPLAN_URL);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         spielplan = await res.json();
         teams = spielplan.teams;
 
+        // Sofort Spielplan und Navigation zeigen
+        let userPicked = false;
+        document.getElementById('spieltagTabs').addEventListener('click', () => { userPicked = true; }, true);
+        document.querySelectorAll('.header-nav button').forEach(btn => {
+          btn.addEventListener('click', () => switchView(btn.dataset.view));
+        });
+        renderHome(0);
+
+        // Danach die Ergebnisse nachladen und die Ansicht aktualisieren
         allGameData = await loadAllGameData();
         renderTables();
 
@@ -1832,11 +1850,11 @@
           const hasData = spiele.some((_, spIdx) => allGameData[`${i}-${spIdx}`]);
           if (hasData) { startIndex = i; break; }
         }
-        if (spielplan.spieltage.length > 0) renderHome(startIndex);
+        renderHome(userPicked ? currentSpieltag : startIndex);
+        if (currentView !== 'home') switchView(currentView);
 
-        document.querySelectorAll('.header-nav button').forEach(btn => {
-          btn.addEventListener('click', () => switchView(btn.dataset.view));
-        });
+        // Hintergrund zuletzt, damit die 30 Bilder die Daten nicht ausbremsen
+        initBackground();
       } catch (err) {
         console.error('Fehler beim Laden:', err);
         document.getElementById('spieleContainer').innerHTML = '<p style="color:var(--bundesliga-red);">Spielplan konnte nicht geladen werden.</p>';
