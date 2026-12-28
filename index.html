@@ -953,6 +953,19 @@
       .stat-entry .team-badge-mini { width: 12px; height: 12px; right: -2px; bottom: -2px; }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+    /* Ladezustände */
+    .skel { display:inline-block; height:14px; border-radius:4px; vertical-align:middle;
+      background:linear-gradient(90deg, rgba(128,128,128,.18) 25%, rgba(128,128,128,.38) 50%, rgba(128,128,128,.18) 75%);
+      background-size:200% 100%; animation:skel 1.2s linear infinite; }
+    .loader { display:flex; flex-direction:column; align-items:center; gap:12px; padding:32px; grid-column:1/-1; }
+    .loader::before { content:""; width:36px; height:36px; border-radius:50%;
+      border:4px solid rgba(128,128,128,.3); border-top-color:var(--bundesliga-red); animation:spin .8s linear infinite; }
+    @keyframes skel { from { background-position:200% 0; } to { background-position:-200% 0; } }
+    @keyframes spin { to { transform:rotate(360deg); } }
+    @keyframes einblenden { from { opacity:0; } to { opacity:1; } }
+    #tableBody tr, #tableOnlyBody tr, .spiel-item, .board-panel, .stat-card { animation:einblenden .3s ease-out; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   </style>
 </head>
 <body>
@@ -1140,6 +1153,15 @@
     let allGameData = {};
     let currentView = 'home';
     let currentSpieltag = 0;
+    let dataReady = false; // true, sobald die Ergebnisse da sind
+
+    const loaderHtml = text => `<div class="loader" role="status">${text}</div>`;
+
+    function showTableSkeleton() {
+      const zelle = w => `<td><span class="skel" style="width:${w}px"></span></td>`;
+      const zeile = `<tr>${zelle(16)}${zelle(120)}${zelle(18).repeat(6)}${zelle(24)}</tr>`;
+      ['tableBody', 'tableOnlyBody'].forEach(id => document.getElementById(id).innerHTML = zeile.repeat(18));
+    }
 
     // ============================
     //  PIECES
@@ -1407,6 +1429,11 @@
         toggleBtn = `<button class="toggle-btn" aria-label="Brett ein-/ausklappen">${chevronSVG}</button>`;
       }
 
+      if (!dataReady) {
+        scoreText = '<span class="skel" style="width:44px"></span>';
+        statusText = 'lädt …';
+      }
+
       header.innerHTML = `
         <div class="team-block heim">${homeLogo ? `<img class="team-logo-small" src="${homeLogo}" alt="" />` : ''}<span class="team-name">${spiel.heim}</span></div>
         <span class="score-display">${scoreText}</span>
@@ -1433,7 +1460,7 @@
           boardContainer.classList.toggle('open', isOpen);
           if (isOpen && !boardContainer.hasChildNodes()) {
             const key = `${stIdx}-${spIdx}`;
-            boardContainer.textContent = 'Brett wird geladen …';
+            boardContainer.innerHTML = loaderHtml('Brett wird geladen …');
             await ensureGames([key]);
             if (fullKeys.has(key)) {
               renderBoard(boardContainer, stIdx, spIdx, spiel.heim, spiel.auswaerts, allGameData[key]);
@@ -1769,8 +1796,8 @@
       if (view === 'games') renderAllGames();
       if (view === 'stats') {
         // Statistiken brauchen die Fotos, also erst hier alles Vorhandene laden
-        document.getElementById('statsContainer').textContent = 'Statistiken werden geladen …';
-        ensureGames(Object.keys(allGameData)).then(renderStatistics);
+        document.getElementById('statsContainer').innerHTML = loaderHtml('Statistiken werden geladen …');
+        if (dataReady) ensureGames(Object.keys(allGameData)).then(renderStatistics);
       }
     }
 
@@ -1840,6 +1867,8 @@
     //  INIT
     // ============================
     async function init() {
+      showTableSkeleton();
+      document.getElementById('spieleContainer').innerHTML = loaderHtml('Spielplan wird geladen …');
       try {
         const res = await fetch(SPIELPLAN_URL);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1866,12 +1895,14 @@
 
         // Ergebnisse aus der Sammeldatei, sonst alle Spieldateien laden
         allGameData = await loadSummary() || await loadGames(allKeys(), {});
+        dataReady = true;
         showData();
 
         // Hintergrund zuletzt, damit die 30 Bilder die Daten nicht ausbremsen
         initBackground();
       } catch (err) {
         console.error('Fehler beim Laden:', err);
+        ['tableBody', 'tableOnlyBody'].forEach(id => document.getElementById(id).innerHTML = '');
         document.getElementById('spieleContainer').innerHTML = '<p style="color:var(--bundesliga-red);">Spielplan konnte nicht geladen werden.</p>';
       }
     }
