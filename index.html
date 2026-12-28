@@ -1426,13 +1426,23 @@
         item.appendChild(boardContainer);
         const toggleBtnEl = header.querySelector('.toggle-btn');
         let isOpen = false;
-        toggleBtnEl.addEventListener('click', (e) => {
+        toggleBtnEl.addEventListener('click', async (e) => {
           e.stopPropagation();
           isOpen = !isOpen;
           toggleBtnEl.classList.toggle('open', isOpen);
           boardContainer.classList.toggle('open', isOpen);
           if (isOpen && !boardContainer.hasChildNodes()) {
-            renderBoard(boardContainer, stIdx, spIdx, spiel.heim, spiel.auswaerts, state);
+            const key = `${stIdx}-${spIdx}`;
+            boardContainer.textContent = 'Brett wird geladen …';
+            await ensureGames([key]);
+            if (fullKeys.has(key)) {
+              renderBoard(boardContainer, stIdx, spIdx, spiel.heim, spiel.auswaerts, allGameData[key]);
+            } else {
+              boardContainer.textContent = '';
+              isOpen = false;
+              toggleBtnEl.classList.remove('open');
+              boardContainer.classList.remove('open');
+            }
           }
         });
       }
@@ -1757,69 +1767,73 @@
       document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
       document.getElementById(`${view}View`).classList.add('active');
       if (view === 'games') renderAllGames();
-      if (view === 'stats') renderStatistics();
+      if (view === 'stats') {
+        // Statistiken brauchen die Fotos, also erst hier alles Vorhandene laden
+        document.getElementById('statsContainer').textContent = 'Statistiken werden geladen …';
+        ensureGames(Object.keys(allGameData)).then(renderStatistics);
+      }
     }
 
     // ============================
-    //  LADE ALLE DATEN
+    //  LADE DATEN
     // ============================
-    // Lädt in Blöcken von 3 Spieltagen und hört auf, sobald ein ganzer Block leer ist.
-    const LOAD_BLOCK = 3;
-
-    async function loadAllGameData() {
-      const gameData = {};
-      const total = spielplan.spieltage.length;
-      for (let start = 0; start < total; start += LOAD_BLOCK) {
-        const before = Object.keys(gameData).length;
-        await loadSpieltage(gameData, start, Math.min(start + LOAD_BLOCK, total));
-        if (Object.keys(gameData).length === before) break;
+    function normalizeState(state) {
+      if (state.positions) {
+        state.assignments = state.positions.map(p => ({
+          id: p.id,
+          side: p.side || null,
+          piece: p.piece || null,
+          polarity: p.polarity || null,
+          knightSwing: p.knightSwing ?? 1,
+        }));
+        delete state.positions;
       }
+      if (!state.results) {
+        state.results = { white: { rook:0, bishop:0, knight:0, queen:0, king:0 }, black: { rook:0, bishop:0, knight:0, queen:0, king:0 } };
+      }
+      if (!state.theses) state.theses = Array.from({ length: 12 }, (_, i) => `These ${i+1}`);
+      if (!state.teamLogos) state.teamLogos = { white: null, black: null };
+      if (!state.figureImages) state.figureImages = {};
+      return state;
+    }
+
+    // Sammeldatei mit allen Ergebnissen (wird von GitHub erzeugt). Fehlt sie: null.
+    async function loadSummary() {
+      try {
+        const res = await fetch('ergebnisse.json', { cache: 'no-cache' });
+        if (!res.ok) return null;
+        const summary = await res.json();
+        Object.values(summary).forEach(normalizeState);
+        return summary;
+      } catch {
+        return null;
+      }
+    }
+
+    function allKeys() {
+      return spielplan.spieltage.flatMap((spiele, st) => spiele.map((_, sp) => `${st}-${sp}`));
+    }
+
+    const fullKeys = new Set(); // Spiele, deren komplette Datei schon geladen ist
+
+    // Lädt nur, was noch fehlt
+    function ensureGames(keys) {
+      return loadGames(keys.filter(k => !fullKeys.has(k)), allGameData);
+    }
+
+    // Lädt die vollständigen Spieldateien zu den angegebenen Schlüsseln
+    async function loadGames(keys, gameData) {
+      await Promise.all(keys.map(async key => {
+        const [st, sp] = key.split('-').map(Number);
+        try {
+          const res = await fetch(`${DATA_BASE}Spieltag ${st+1}/${sp+1}.json`);
+          if (!res.ok) return;
+          const data = await res.json();
+          gameData[key] = normalizeState(data.data || data);
+          fullKeys.add(key);
+        } catch {}
+      }));
       return gameData;
-    }
-
-    async function loadSpieltage(gameData, from, to) {
-      const stPromises = [];
-      for (let stIdx = from; stIdx < to; stIdx++) {
-        const spiele = spielplan.spieltage[stIdx];
-        const spieleCount = spiele.length;
-        const spielPromises = [];
-        for (let spIdx = 0; spIdx < spieleCount; spIdx++) {
-          const filePath = `${DATA_BASE}Spieltag ${stIdx+1}/${spIdx+1}.json`;
-          spielPromises.push(
-            fetch(filePath)
-              .then(res => { if (!res.ok) throw new Error(`HTTP ${res.status}`); return res.json(); })
-              .then(data => ({ stIdx, spIdx, data }))
-              .catch(() => null)
-          );
-        }
-        stPromises.push(
-          Promise.all(spielPromises).then(results => {
-            const valid = results.filter(r => r !== null);
-            for (const { stIdx, spIdx, data } of valid) {
-              const state = data.data || data;
-              if (!state) return;
-              if (state.positions) {
-                state.assignments = state.positions.map(p => ({
-                  id: p.id,
-                  side: p.side || null,
-                  piece: p.piece || null,
-                  polarity: p.polarity || null,
-                  knightSwing: p.knightSwing ?? 1,
-                }));
-                delete state.positions;
-              }
-              if (!state.results) {
-                state.results = { white: { rook:0, bishop:0, knight:0, queen:0, king:0 }, black: { rook:0, bishop:0, knight:0, queen:0, king:0 } };
-              }
-              if (!state.theses) state.theses = Array.from({ length: 12 }, (_, i) => `These ${i+1}`);
-              if (!state.teamLogos) state.teamLogos = { white: null, black: null };
-              if (!state.figureImages) state.figureImages = {};
-              gameData[`${stIdx}-${spIdx}`] = state;
-            }
-          })
-        );
-      }
-      await Promise.all(stPromises);
     }
 
     // ============================
@@ -1840,18 +1854,19 @@
         });
         renderHome(0);
 
-        // Danach die Ergebnisse nachladen und die Ansicht aktualisieren
-        allGameData = await loadAllGameData();
-        renderTables();
+        const showData = () => {
+          renderTables();
+          let startIndex = 0;
+          for (let i = spielplan.spieltage.length - 1; i >= 0; i--) {
+            if (spielplan.spieltage[i].some((_, spIdx) => allGameData[`${i}-${spIdx}`])) { startIndex = i; break; }
+          }
+          renderHome(userPicked ? currentSpieltag : startIndex);
+          if (currentView !== 'home') switchView(currentView);
+        };
 
-        let startIndex = 0;
-        for (let i = spielplan.spieltage.length - 1; i >= 0; i--) {
-          const spiele = spielplan.spieltage[i];
-          const hasData = spiele.some((_, spIdx) => allGameData[`${i}-${spIdx}`]);
-          if (hasData) { startIndex = i; break; }
-        }
-        renderHome(userPicked ? currentSpieltag : startIndex);
-        if (currentView !== 'home') switchView(currentView);
+        // Ergebnisse aus der Sammeldatei, sonst alle Spieldateien laden
+        allGameData = await loadSummary() || await loadGames(allKeys(), {});
+        showData();
 
         // Hintergrund zuletzt, damit die 30 Bilder die Daten nicht ausbremsen
         initBackground();
