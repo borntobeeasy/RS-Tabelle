@@ -1,0 +1,54 @@
+name: Ergebnisse bauen
+
+on:
+  push:
+    paths:
+      - 'data/**'
+      - '.github/workflows/ergebnisse.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency:
+  group: ergebnisse
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ergebnisse.json erzeugen
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          out = {}
+          for f in sorted(pathlib.Path('data').glob('Spieltag */*.json')):
+              st = re.fullmatch(r'Spieltag (\d+)', f.parent.name)
+              if not st or not f.stem.isdigit():
+                  continue
+              try:
+                  raw = json.loads(f.read_text(encoding='utf-8-sig'))
+                  d = raw.get('data') or raw
+                  out[f'{int(st[1]) - 1}-{int(f.stem) - 1}'] = {
+                      k: d[k] for k in ('assignments', 'positions', 'results', 'questionValue') if k in d
+                  }
+              except Exception as e:
+                  print(f'::warning::{f} übersprungen: {e}')
+          pathlib.Path('ergebnisse.json').write_text(json.dumps(out, separators=(',', ':')), encoding='utf-8')
+          PY
+
+      - name: Speichern und Seite neu veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add ergebnisse.json
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git commit -m "ergebnisse.json aktualisiert"
+          git pull --rebase
+          git push
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds" || echo "Kein GitHub Pages"
